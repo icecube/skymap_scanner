@@ -594,6 +594,14 @@ def main() -> None:
         type=lambda x: _mkdir_if_not_exists(x, is_file=True),
     )
     parser.add_argument(
+        "--startup-json-only",
+        action="store_true",
+        help=(
+            "Write the --client-startup-json file, then exit without scanning "
+            "(no queue connections are made, so the SKYSCAN_EWMS_JSON file doesn't need to exist yet)"
+        ),
+    )
+    parser.add_argument(
         "-c",
         "--cache-dir",
         required=True,
@@ -732,6 +740,9 @@ def main() -> None:
         state_dict[cfg.STATEDICT_BASELINE_GCD_FILE],
         state_dict[cfg.STATEDICT_GCDQP_PACKET],
     )
+    if args.startup_json_only:
+        LOGGER.info("Done (only writing startup JSON).")
+        return
 
     # make mq connections
     LOGGER.info("Making MQClient queue connections...")

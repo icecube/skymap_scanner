@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -210,6 +211,40 @@ def _setup_startup_json(launch_dir: Path) -> Path:
     return startup_json
 
 
+def _run_startup_json_only(outdir: Path, startup_json: Path) -> Path:
+    """Run the server with '--startup-json-only' and return the moved output file.
+
+    This mimics production, where this runs to completion before the real server
+    starts, and both use the same cache dir.
+    """
+    _print_now("Launching server with '--startup-json-only'...")
+    log = outdir / "server-startup-json-only.out"
+
+    # point to a nonexistent file -- the server would crash if it tried to connect to the queues
+    ewms_json = os.environ["_EWMS_JSON_ON_HOST"]
+    os.environ["_EWMS_JSON_ON_HOST"] = str(
+        Path(ewms_json).with_name("nonexistent-ewms.json")
+    )
+    try:
+        cmd = build_server_cmd(outdir, startup_json) + ["--startup-json-only"]
+        ret = launch_process(cmd, stdout_file=log).wait()
+    finally:
+        os.environ["_EWMS_JSON_ON_HOST"] = ewms_json
+
+    if ret != 0 or not startup_json.exists():
+        _print_now(f"::error::'--startup-json-only' failed (exit code {ret}): {log}")
+        for ln in _last_n_lines(log, TAIL):
+            _print_now(f"\t>>>\t{ln}")
+        sys.exit(1)
+
+    # move the file so that...
+    # - we can tell when the real server writes its own
+    # - it's the only file in its dir (see launch_worker.sh)
+    dest = outdir / "startup-json-only.json"
+    shutil.move(startup_json, dest)
+    return dest
+
+
 def _start_server(outdir: Path, startup_json: Path) -> ProcessTuple:
     """Start the central server process and return its tuple."""
     _print_now("Launching server...")
@@ -308,6 +343,9 @@ def main() -> None:
     launch_dir = _validate_launch_dir()
     startup_json = _setup_startup_json(launch_dir)
 
+    # write just the 'startup.json' file (like production does)
+    startup_json_from_only = _run_startup_json_only(args.output_dir, startup_json)
+
     # start server
     processes.append(_start_server(args.output_dir, startup_json))
 
@@ -320,6 +358,15 @@ def main() -> None:
             x if len(x) < (80 + 1) else f"{x[:(80-3)]}..." for x in _str.splitlines()
         )
         _print_now(_str)
+
+    # both runs must write the same file
+    if startup_json.read_bytes() != startup_json_from_only.read_bytes():
+        _print_now(
+            f"::error::'--startup-json-only' wrote a different file than the normal run: "
+            f"{startup_json_from_only} vs {startup_json}"
+        )
+        _terminate_all(processes)
+        sys.exit(1)
 
     # start worker(s)
     processes.extend(_start_workers(args.n_workers, launch_dir, args.output_dir))
