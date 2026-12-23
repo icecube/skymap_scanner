@@ -96,6 +96,84 @@ def extract_json_message(
     return event_metadata, state_dict, realtime_format_version
 
 
+def load_from_startup_json(
+    startup_json: str,
+    event_dict: dict,
+    reco_algo: str,
+    is_real_event: bool,
+    cache_dir: str,
+) -> tuple[EventMetadata, dict, str]:
+    """Like `extract_json_message()`, but use the frames already prepared in `startup_json`.
+
+    The event is still needed for its metadata, but its frames are not prepared again.
+    """
+    _validate_cache_dir(cache_dir=cache_dir)
+
+    event_metadata = _get_event_metadata(
+        full_event_followup.i3live_json_to_frame_packet(
+            json.dumps(event_dict),
+            pnf_framing=True
+        ),
+        is_real_event,
+    )
+
+    with open(startup_json) as f:
+        startup_dict = json.load(f)
+    frame_packet = full_event_followup.i3live_json_to_frame_packet(
+        json.dumps(startup_dict[cfg.STATEDICT_GCDQP_PACKET]),
+        pnf_framing=False,
+    )
+
+    # check that the file is for this event
+    header = frame_packet[-1]["I3EventHeader"]
+    if (header.run_id, header.event_id) != (event_metadata.run_id, event_metadata.event_id):
+        raise RuntimeError(
+            f"{startup_json} is for a different event (run={header.run_id}, event={header.event_id}), expected {event_metadata}"
+        )
+
+    _add_daq_objects_to_physics_frame(frame_packet)
+
+    # the file may have been written in another container, so its GCD path may not exist here
+    baseline_GCD_file = startup_dict[cfg.STATEDICT_BASELINE_GCD_FILE]
+    if baseline_GCD_file is not None and not os.path.isfile(baseline_GCD_file):
+        basename = os.path.basename(baseline_GCD_file)
+        datastager = get_gcd_datastager()
+        datastager.stage_files([basename])
+        baseline_GCD_file = datastager.get_filepath(basename)
+
+    _ensure_cache_directory(cache_dir, event_metadata)
+    state_dict = load_scan_state(
+        event_metadata,
+        {
+            cfg.STATEDICT_GCDQP_PACKET: frame_packet,
+            cfg.STATEDICT_BASELINE_GCD_FILE: baseline_GCD_file,
+        },
+        reco_algo,
+        cache_dir=cache_dir,
+    )
+
+    return event_metadata, state_dict, event_dict["value"].get("version", "")
+
+
+def _add_daq_objects_to_physics_frame(frame_packet: list) -> None:
+    """Make the Q frame's objects visible in the packet's last frame (in-place).
+
+    Frames loaded from JSON only have their own objects, but pulse masks in the last
+    frame refer to pulses in the Q frame (ex: "InIceDSTPulses"). IceTray does this
+    itself for frames in a tray.
+    """
+    physics_frame = frame_packet[-1]
+
+    # use a copy, without the keys that both frames have (ex: "I3EventHeader")
+    daq_objects = icetray.I3Frame(icetray.I3Frame.DAQ)
+    daq_objects.merge(frame_packet[-2])
+    for key in list(daq_objects.keys()):
+        if key in physics_frame:
+            del daq_objects[key]
+
+    physics_frame.merge(daq_objects)
+
+
 def _extract_event_type(physics_frame):
     if "AlertShortFollowupMsg" in physics_frame:
         alert_keys = json.loads(physics_frame["AlertShortFollowupMsg"].value).keys()
@@ -146,6 +224,32 @@ def _ensure_cache_directory(cache_dir, event_metadata):
     return event_cache_dir
 
 
+def _get_event_metadata(frame_packet: list, is_real_event: bool) -> EventMetadata:
+    """Validate the event's frame packet and get its metadata.
+
+    NOTE: this moves the packet's last frame to the Physics stream (in-place).
+    """
+    _validate_frame_packet(frame_packet=frame_packet)
+
+    # move the last packet frame from Physics to the Physics stream
+    frame_packet[-1] = rewrite_frame_stop(frame_packet[-1], icetray.I3Frame.Stream('P'))
+
+    physics_frame = frame_packet[-1]
+
+    _validate_physics_frame(physics_frame=physics_frame)
+
+    header = physics_frame["I3EventHeader"]
+
+    return EventMetadata(
+        header.run_id,
+        header.event_id,
+        _extract_event_type(physics_frame),
+        get_event_mjd(frame_packet),
+        is_real_event,
+        version=EVENT_METADATA_VERSION,
+    )
+
+
 def prepare_frame_packet(  # noqa: PLR0915
     frame_packet: list,
     reco_algo: str,
@@ -167,25 +271,7 @@ def prepare_frame_packet(  # noqa: PLR0915
             - dict containing uncompressed frame packet and baseline GCD filename
     """
 
-    _validate_frame_packet(frame_packet=frame_packet)
-
-    # move the last packet frame from Physics to the Physics stream
-    frame_packet[-1] = rewrite_frame_stop(frame_packet[-1], icetray.I3Frame.Stream('P'))
-
-    physics_frame = frame_packet[-1]
-
-    _validate_physics_frame(physics_frame=physics_frame)
-
-    header = physics_frame["I3EventHeader"]
-
-    event_metadata = EventMetadata(
-        header.run_id,
-        header.event_id,
-        _extract_event_type(physics_frame),
-        get_event_mjd(frame_packet),
-        is_real_event,
-        version=EVENT_METADATA_VERSION,
-    )
+    event_metadata = _get_event_metadata(frame_packet, is_real_event)
     LOGGER.debug(f"event ID is {event_metadata}")
 
     event_cache_dir = _ensure_cache_directory(cache_dir, event_metadata)
@@ -262,7 +348,7 @@ def prepare_frame_packet(  # noqa: PLR0915
         LOGGER.info("Packet with empty GCD frames. Need to load baseline GCD")
         # If no GCD is specified, work out correct one from run number
         available_GCDs = sorted([x for x in os.listdir(GCD_dir) if ".i3" in x])
-        run = float(header.run_id)
+        run = float(event_metadata.run_id)
         latest = available_GCDs[0]
         for x in available_GCDs:
             if "Run" in x:

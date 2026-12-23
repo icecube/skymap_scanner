@@ -210,10 +210,37 @@ def _setup_startup_json(launch_dir: Path) -> Path:
     return startup_json
 
 
+def _run_startup_json_only(outdir: Path, startup_json: Path) -> None:
+    """Run the server with '--startup-json-only'.
+
+    This mimics production, where this runs to completion before the real server
+    starts, and the real server reuses the file.
+    """
+    _print_now("Launching server with '--startup-json-only'...")
+    log = outdir / "server-startup-json-only.out"
+
+    # point to a nonexistent file -- the server would crash if it tried to connect to the queues
+    ewms_json = os.environ["_EWMS_JSON_ON_HOST"]
+    os.environ["_EWMS_JSON_ON_HOST"] = str(
+        Path(ewms_json).with_name("nonexistent-ewms.json")
+    )
+    try:
+        cmd = build_server_cmd(outdir, startup_json) + ["--startup-json-only"]
+        ret = launch_process(cmd, stdout_file=log).wait()
+    finally:
+        os.environ["_EWMS_JSON_ON_HOST"] = ewms_json
+
+    if ret != 0 or not startup_json.exists():
+        _print_now(f"::error::'--startup-json-only' failed (exit code {ret}): {log}")
+        for ln in _last_n_lines(log, TAIL):
+            _print_now(f"\t>>>\t{ln}")
+        sys.exit(1)
+
+
 def _start_server(outdir: Path, startup_json: Path) -> ProcessTuple:
     """Start the central server process and return its tuple."""
     _print_now("Launching server...")
-    server_cmd = build_server_cmd(outdir, startup_json)
+    server_cmd = build_server_cmd(outdir, startup_json) + ["--reuse-startup-json"]
     server_log = outdir / "server.out"
     server_proc = launch_process(server_cmd, stdout_file=server_log)
     return ("central server", server_proc, server_log)
@@ -307,6 +334,9 @@ def main() -> None:
 
     launch_dir = _validate_launch_dir()
     startup_json = _setup_startup_json(launch_dir)
+
+    # write just the 'startup.json' file (like production does)
+    _run_startup_json_only(args.output_dir, startup_json)
 
     # start server
     processes.append(_start_server(args.output_dir, startup_json))

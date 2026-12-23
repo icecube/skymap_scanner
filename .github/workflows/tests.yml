@@ -21,13 +21,13 @@ concurrency:
 
 env:
   # pilot image tags — versioned!
-  _PILOT_IMAGE_FOR_DOCKER_SCANNER_CLIENT: "ghcr.io/observation-management-service/ewms-pilot:1.2.0-docker-tasks"
-  _PILOT_IMAGE_FOR_APPTAINER_SCANNER_CLIENT: "ghcr.io/observation-management-service/ewms-pilot:1.2.0"
+  _PILOT_IMAGE_FOR_DOCKER_SCANNER_CLIENT: "ghcr.io/observation-management-service/ewms-pilot:1.3.0-docker-tasks"
+  _PILOT_IMAGE_FOR_APPTAINER_SCANNER_CLIENT: "ghcr.io/observation-management-service/ewms-pilot:1.3.0"
   #
   # url pointing to remote helper scripts — versioned!
   CI_SCRIPT_URL_INSTALL_APPTAINER: https://raw.githubusercontent.com/WIPACrepo/wipac-dev-tools/refs/tags/v1.17.8/resources/apptainer/install-apptainer.sh
   CI_SCRIPT_URL_DOOD_RUN: https://raw.githubusercontent.com/WIPACrepo/wipac-dev-tools/refs/tags/v1.17.8/resources/docker/run-docker-outside-of-docker.sh
-  CI_SCRIPT_URL_RUN_MQ_BROKER: https://raw.githubusercontent.com/Observation-Management-Service/ewms-pilot/refs/tags/v1.1.2/tests/integration/run-broker.sh
+  CI_SCRIPT_URL_RUN_MQ_BROKER: https://raw.githubusercontent.com/Observation-Management-Service/ewms-pilot/refs/tags/v1.3.0/tests/integration/run-broker.sh
   #
   # used for/by mq broker script
   RABBITMQ_IMAGE_TAG: bitnamilegacy/rabbitmq:3.13.5
@@ -159,7 +159,7 @@ jobs:
         with:
           token: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
           ref: ${{ github.ref }}  # dont lock to sha (action needs to push)
-      - uses: WIPACrepo/wipac-dev-py-setup-action@v5.13
+      - uses: WIPACrepo/wipac-dev-py-setup-action@v5.14
         with:
           mode: PACKAGING
           python_min: '3.10'
@@ -259,10 +259,11 @@ jobs:
 
       - if: ${{ matrix.container_platform == 'apptainer' }}
         name: "apptainer only: install apptainer"
-        run: |
-          set -euo pipefail; echo "now: $(date -u +"%Y-%m-%dT%H:%M:%S.%3N")"
-          curl -fsSL "$CI_SCRIPT_URL_INSTALL_APPTAINER" -o install-apptainer.sh && chmod +x install-apptainer.sh
-          ./install-apptainer.sh --sif no  # we will run sandboxes (dirs), not .sif files
+        run: curl -fLo /tmp/apptainer.deb "https://github.com/apptainer/apptainer/releases/download/v1.6.1/apptainer_1.6.1-trixie+_$(dpkg --print-architecture).deb" && sudo apt-get install -y /tmp/apptainer.deb && rm /tmp/apptainer.deb
+        #run: |
+        #  set -euo pipefail; echo "now: $(date -u +"%Y-%m-%dT%H:%M:%S.%3N")"
+        #  curl -fsSL "$CI_SCRIPT_URL_INSTALL_APPTAINER" -o install-apptainer.sh && chmod +x install-apptainer.sh
+        #  ./install-apptainer.sh --sif no  # we will run sandboxes (dirs), not .sif files
       - if: ${{ matrix.container_platform == 'apptainer' }}
         name: "apptainer only: build apptainer image"
         env:

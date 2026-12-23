@@ -594,6 +594,22 @@ def main() -> None:
         type=lambda x: _mkdir_if_not_exists(x, is_file=True),
     )
     parser.add_argument(
+        "--startup-json-only",
+        action="store_true",
+        help=(
+            "Write the --client-startup-json file, then exit without scanning "
+            "(no queue connections are made, so the SKYSCAN_EWMS_JSON file doesn't need to exist yet)"
+        ),
+    )
+    parser.add_argument(
+        "--reuse-startup-json",
+        action="store_true",
+        help=(
+            "If the --client-startup-json file exists, load the event's prepared frames from it "
+            "instead of preparing them again. The file must be for the same event and --reco-algo"
+        ),
+    )
+    parser.add_argument(
         "-c",
         "--cache-dir",
         required=True,
@@ -714,24 +730,38 @@ def main() -> None:
         event_contents = fetch_event_contents_from_file(args.event_file)
 
     # get inputs (load event_id + state_dict cache)
-    LOGGER.info("Extracting event...")
-    event_metadata, state_dict, realtime_format_version = (
-        extract_json_message.extract_json_message(
-            event_contents,
-            reco_algo=args.reco_algo,
-            is_real_event=args.real_event,
-            cache_dir=str(args.cache_dir),
-            GCD_dir=str(args.gcd_dir),
+    if args.reuse_startup_json and args.client_startup_json.is_file():
+        LOGGER.info(f"Reusing startup JSON: {args.client_startup_json}")
+        event_metadata, state_dict, realtime_format_version = (
+            extract_json_message.load_from_startup_json(
+                str(args.client_startup_json),
+                event_contents,
+                reco_algo=args.reco_algo,
+                is_real_event=args.real_event,
+                cache_dir=str(args.cache_dir),
+            )
         )
-    )
-
-    # write startup files for client-spawning
-    LOGGER.info("Writing startup JSON...")
-    write_startup_json(
-        args.client_startup_json,
-        state_dict[cfg.STATEDICT_BASELINE_GCD_FILE],
-        state_dict[cfg.STATEDICT_GCDQP_PACKET],
-    )
+    else:
+        LOGGER.info("Extracting event...")
+        event_metadata, state_dict, realtime_format_version = (
+            extract_json_message.extract_json_message(
+                event_contents,
+                reco_algo=args.reco_algo,
+                is_real_event=args.real_event,
+                cache_dir=str(args.cache_dir),
+                GCD_dir=str(args.gcd_dir),
+            )
+        )
+        # write startup files for client-spawning
+        LOGGER.info("Writing startup JSON...")
+        write_startup_json(
+            args.client_startup_json,
+            state_dict[cfg.STATEDICT_BASELINE_GCD_FILE],
+            state_dict[cfg.STATEDICT_GCDQP_PACKET],
+        )
+    if args.startup_json_only:
+        LOGGER.info("Done (only writing startup JSON).")
+        return
 
     # make mq connections
     LOGGER.info("Making MQClient queue connections...")

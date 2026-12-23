@@ -29,6 +29,14 @@ Skymap Scanner is the computational core of the [SkyDriver orchestration service
 
 Reconstructions algorithms (reco algos) are registered by being placed in a dedicated module within the `skymap_scanner.recos` sub-package. Each module must contain a class of the same name (eg: `skymap_scanner.recos.foo` has `skymap_scanner.recos.foo.Foo`) that fully inherits from `skymap_scanner.recos.RecoInterface`. This includes implementing the static methods: `traysegment()` (for IceTray) and `to_pixelreco()` (for MQ). The reco-specific logic in the upstream/pixel-generation phase is defined in the same class by the `prepare_frames()` (pulse cleaning, vertex generation) and `get_vertex_variations()` (variations of the vertex positions to be used as additional seeds for each pixel). On the command line, choosing your reco is provided via `--reco-algo` (on the server).
 
+## Writing Only the Startup JSON
+
+Each client needs the JSON file that the server writes to `--client-startup-json`. To write this file before starting a scan, run the server with its usual arguments plus `--startup-json-only`. The server extracts the event, writes the file, and exits without connecting to the queues. `SKYSCAN_EWMS_JSON` must be set, but the file it points to does not need to exist yet.
+
+This lets SkyDriver deliver the file to the clients before starting the real server. Run the real server with `--reuse-startup-json` to load the prepared frames from the file, so that the server and clients use the same frames. The file must be for the same event and `--reco-algo`. If it doesn't exist, the server prepares the frames and writes the file as usual.
+
+Without `--reuse-startup-json`, the server prepares the frames again. If both runs use the same `--cache-dir`, the second run compares its frames with the cached ones, and fails if they differ.
+
 ## Making Branch-Based Images for Production-like Testing
 
 If you need to test your updates in a production-like environment at a scale that isn't provided by CI, then create a branch-based image. This image will be available on Docker Hub and CVMFS.
