@@ -131,6 +131,8 @@ def load_from_startup_json(
             f"{startup_json} is for a different event (run={header.run_id}, event={header.event_id}), expected {event_metadata}"
         )
 
+    _add_daq_objects_to_physics_frame(frame_packet)
+
     # the file may have been written in another container, so its GCD path may not exist here
     baseline_GCD_file = startup_dict[cfg.STATEDICT_BASELINE_GCD_FILE]
     if baseline_GCD_file is not None and not os.path.isfile(baseline_GCD_file):
@@ -151,6 +153,25 @@ def load_from_startup_json(
     )
 
     return event_metadata, state_dict, event_dict["value"].get("version", "")
+
+
+def _add_daq_objects_to_physics_frame(frame_packet: list) -> None:
+    """Make the Q frame's objects visible in the packet's last frame (in-place).
+
+    Frames loaded from JSON only have their own objects, but pulse masks in the last
+    frame refer to pulses in the Q frame (ex: "InIceDSTPulses"). IceTray does this
+    itself for frames in a tray.
+    """
+    physics_frame = frame_packet[-1]
+
+    # use a copy, without the keys that both frames have (ex: "I3EventHeader")
+    daq_objects = icetray.I3Frame(icetray.I3Frame.DAQ)
+    daq_objects.merge(frame_packet[-2])
+    for key in list(daq_objects.keys()):
+        if key in physics_frame:
+            del daq_objects[key]
+
+    physics_frame.merge(daq_objects)
 
 
 def _extract_event_type(physics_frame):
