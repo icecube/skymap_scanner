@@ -33,7 +33,9 @@ Reconstructions algorithms (reco algos) are registered by being placed in a dedi
 
 Each client needs the JSON file that the server writes to `--client-startup-json`. To write this file before starting a scan, run the server with its usual arguments plus `--startup-json-only`. The server extracts the event, writes the file, and exits without connecting to the queues. `SKYSCAN_EWMS_JSON` must be set, but the file it points to does not need to exist yet.
 
-SkyDriver uses this to deliver the file to the clients before starting the real server. The real server then extracts the event again. If both runs use the same `--cache-dir`, the second run compares its frames with the cached ones, and fails if they differ.
+This lets SkyDriver deliver the file to the clients before starting the real server. Run the real server with `--reuse-startup-json` to load the prepared frames from the file, so that the server and clients use the same frames. The file must be for the same event and `--reco-algo`. If it doesn't exist, the server prepares the frames and writes the file as usual.
+
+Without `--reuse-startup-json`, the server prepares the frames again. If both runs use the same `--cache-dir`, the second run compares its frames with the cached ones, and fails if they differ.
 
 ## Making Branch-Based Images for Production-like Testing
 
