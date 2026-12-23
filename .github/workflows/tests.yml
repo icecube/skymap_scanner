@@ -259,10 +259,11 @@ jobs:
 
       - if: ${{ matrix.container_platform == 'apptainer' }}
         name: "apptainer only: install apptainer"
-        run: |
-          set -euo pipefail; echo "now: $(date -u +"%Y-%m-%dT%H:%M:%S.%3N")"
-          curl -fsSL "$CI_SCRIPT_URL_INSTALL_APPTAINER" -o install-apptainer.sh && chmod +x install-apptainer.sh
-          ./install-apptainer.sh --sif no  # we will run sandboxes (dirs), not .sif files
+        run: curl -fLo /tmp/apptainer.deb "https://github.com/apptainer/apptainer/releases/download/v1.6.1/apptainer_1.6.1-trixie+_$(dpkg --print-architecture).deb" && sudo apt-get install -y /tmp/apptainer.deb && rm /tmp/apptainer.deb
+        #run: |
+        #  set -euo pipefail; echo "now: $(date -u +"%Y-%m-%dT%H:%M:%S.%3N")"
+        #  curl -fsSL "$CI_SCRIPT_URL_INSTALL_APPTAINER" -o install-apptainer.sh && chmod +x install-apptainer.sh
+        #  ./install-apptainer.sh --sif no  # we will run sandboxes (dirs), not .sif files
       - if: ${{ matrix.container_platform == 'apptainer' }}
         name: "apptainer only: build apptainer image"
         env:
